@@ -1,0 +1,10 @@
+-- R1 pass test: two independent statement-level errors, valid statements between
+program rec is
+    a : integer;
+begin
+    a := 1;
+    then a := 2;
+    null null;
+    a := 3;
+    write a;
+end;

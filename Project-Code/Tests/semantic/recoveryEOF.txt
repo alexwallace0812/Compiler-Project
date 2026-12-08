@@ -1,0 +1,6 @@
+program trunc is
+    a : integer;
+begin
+    a := 1;
+    while a < 10 loop
+        a := a + 1

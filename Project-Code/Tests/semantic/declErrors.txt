@@ -1,0 +1,7 @@
+program de is
+    a : integer;
+    b : ;
+    c : real;
+begin
+    null;
+end;
