@@ -1,4 +1,3 @@
--- R1 pass test: two independent statement-level errors, valid statements between
 program rec is
     a : integer;
 begin

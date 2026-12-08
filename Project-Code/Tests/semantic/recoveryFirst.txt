@@ -1,4 +1,3 @@
--- R3 pass test / VIDEO SCENARIO 1: FIRST recovery resumes inside the expression
 program rec3 is
     a : integer;
 begin

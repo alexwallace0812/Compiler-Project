@@ -1,4 +1,3 @@
--- R1 pass test / VIDEO SCENARIO 2: FOLLOW recovery stops ON 'end', unconsumed
 program rec2 is
     a : integer;
 begin

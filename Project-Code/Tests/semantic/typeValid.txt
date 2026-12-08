@@ -1,4 +1,3 @@
--- every operator combination, valid types only; expect 0 errors
 program types is
     a, x : integer;
     r    : real;
