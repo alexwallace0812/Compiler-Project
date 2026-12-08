@@ -17,6 +17,12 @@
 #include "scanner.h"
 #include "error_handler.h"
 #include "id_table.h"
+#include <set>      // with the other includes
+
+// ...inside class parser, private:
+using token_set = set<symbol::symbol_type>;   // hmm — see note below
+
+
 
 
 struct ident_info {
@@ -78,6 +84,7 @@ class parser {
     bool is_ordered(lille_type t);
     bool assignable(id_table_node* n);
     bool compatible(lille_type target, lille_type expr);
+    bool test_and_skip(token_set first, token_set follow, int code);
     void check_args(id_table_node* n, vector<lille_type> args, vector<bool> bare);
 
     public:

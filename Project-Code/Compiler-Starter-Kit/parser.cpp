@@ -17,6 +17,7 @@
 #include <cctype>
 #include <cmath>
 #include <climits>
+#include <set>
 
 
 #include "symbol.h"
@@ -26,6 +27,13 @@
 #include "scanner.h"
 #include "lille_exception.h"
 
+token_set FIRST_statement, FIRST_expression, FIRST_decl;
+token_set FOLLOW_stmt_list, FOLLOW_expr;
+
+using token_set = set<symbol::symbol_type>;
+
+
+
 
 parser::parser(scanner* s, id_table* id_t, error_handler* e)
 {
@@ -33,6 +41,20 @@ parser::parser(scanner* s, id_table* id_t, error_handler* e)
     id_tab = id_t;
     error = e;
     scan->get_token(); // Parser usess input scanner to get the token at each scan.
+
+    FIRST_statement = {symbol::null_sym, symbol::write_sym, symbol::writeln_sym,
+                       symbol::identifier, symbol::exit_sym, symbol::return_sym,
+                       symbol::read_sym, symbol::if_sym, symbol::loop_sym,
+                       symbol::while_sym, symbol::for_sym};
+    FIRST_expression = {symbol::identifier, symbol::integer, symbol::real_num,
+                        symbol::strng, symbol::true_sym, symbol::false_sym,
+                        symbol::not_sym, symbol::odd_sym, symbol::left_paren_sym,
+                        symbol::plus_sym, symbol::minus_sym};
+    FIRST_decl = {symbol::identifier, symbol::procedure_sym, symbol::function_sym};
+    FOLLOW_stmt_list = {symbol::end_sym, symbol::elsif_sym, symbol::else_sym};
+    FOLLOW_expr = {symbol::semicolon_sym, symbol::then_sym, symbol::loop_sym,
+                   symbol::right_paren_sym, symbol::comma_sym, symbol::end_sym,
+                   symbol::end_of_program};
 }
 
 bool parser::is_arith(lille_type t)
@@ -88,6 +110,25 @@ bool parser::compatible(lille_type targ, lille_type expr)
     return targ.is_type(expr.get_type()) or (targ.is_type(lille_type::type_real)) and expr.is_type(lille_type::type_integer);
 }
 
+
+bool parser::test_and_skip(token_set first, token_set follow, int code)
+{
+    symbol::symbol_type cur = scan->this_token()->get_sym();
+    if (first.count(cur))
+    {
+        return true;                        // actually legal here — no error at all
+    }
+    error->flag(scan->this_token(), code);  // exactly ONE message per bad region
+
+    while (!first.count(cur) and !follow.count(cur) and cur != symbol::end_of_program)
+    {
+        scan->get_token();                  // skip the unexpected tokens
+        cur = scan->this_token()->get_sym();
+    }
+    return first.count(cur) != 0; 
+}
+
+
 void parser::check_args(id_table_node* n, vector<lille_type> args, vector<bool> bare)
 {
     if (args.size() != n->param_types.size())
@@ -118,9 +159,6 @@ void parser::check_args(id_table_node* n, vector<lille_type> args, vector<bool> 
 void parser::parse_statement() // Dispatcher, calls specific parsing grammar checks
 {
     // FIRST set
-    // have() = checks the current without consuming
-    // must_be() = consumes the required token or reports it missing
-    // the parser talks to the scanner only through these if statements
 
     if (scan->have(symbol::write_sym))
     {
@@ -152,19 +190,26 @@ void parser::parse_statement() // Dispatcher, calls specific parsing grammar che
     }
     else if (scan->have(symbol::loop_sym))
     {
-        parse_loop(); // Parses loop
-    }
-    else if (scan->have(symbol::while_sym))
-    {
-        parse_while(); // Parses while
+        parse_loop();
     }
     else if (scan->have(symbol::for_sym))
     {
-        parse_for(); // Parses for loop
+        parse_for();
+    }   
+    else if (scan->have(symbol::while_sym))
+    {
+        parse_while();     // while <expr> loop ... end loop
+    }
+    else if (scan->have(symbol::null_sym))     // ← ADD: null's home, restored
+    {
+        scan->must_be(symbol::null_sym);
     }
     else
     {
-        scan->must_be(symbol::null_sym); // Dispatcher falls back on null sym
+        // recovery branch — unchanged
+        if (!test_and_skip(FIRST_statement, FOLLOW_stmt_list, 80))
+            return;
+        parse_statement();
     }
 }
 
@@ -199,10 +244,21 @@ void parser::parse_block(vector<param_info> params) // Block syntax check
     {
         id_tab->enter_name(param.id.name, param.type, lille_kind(param.mode), param.id.line, param.id.pos);
     }
-    while(scan->have(symbol::identifier) or scan->have(symbol::procedure_sym) or scan->have(symbol::function_sym))
+    // SCHEME 2 of first and follow
+    while (!scan->have(symbol::begin_sym) and !scan->have(symbol::end_of_program))
     {
-        parse_declaration();
+        if (scan->have(symbol::identifier) or scan->have(symbol::procedure_sym) or scan->have(symbol::function_sym))
+        {
+            parse_declaration();
+        }
+        else
+        {
+            token_set first = FIRST_decl;
+            first.insert(symbol::begin_sym);
+            test_and_skip(first, {symbol::end_of_program}, 78);
+        }
     }
+
     scan->must_be(symbol::begin_sym);
     parse_statement_list();
     scan->must_be(symbol::end_sym);
@@ -225,17 +281,37 @@ void parser::parse_block(vector<param_info> params) // Block syntax check
 void parser::parse_statement_list() // Grammar check statement list
 {
     // <statement_list> ::= <statement> ; { <statement> ; }*
-
-
     parse_statement();
-    scan->must_be(symbol::semicolon_sym);
-
-    while(statement_can_start()) // FOLLOW
-    // the repeated unit is "<statement> ;" — the semicolon belongs to the
-    // list and not the statement so it's required
+    if (scan->have(symbol::semicolon_sym))
     {
-        parse_statement();
         scan->must_be(symbol::semicolon_sym);
+    }
+    else
+    {
+        error->flag(scan->this_token(), 5);   // missing ';': flag once, no skip
+    }
+
+    while (true)
+    {
+        if (statement_can_start())
+        {
+            parse_statement();
+            if (scan->have(symbol::semicolon_sym))
+                scan->must_be(symbol::semicolon_sym);
+            else
+                error->flag(scan->this_token(), 5);
+        }
+        else
+        {
+            if (scan->have(symbol::end_sym) or scan->have(symbol::elsif_sym) or scan->have(symbol::else_sym) or scan->have(symbol::end_of_program))
+            {
+                return;
+            }
+            if (!test_and_skip(FIRST_statement, FOLLOW_stmt_list, 80))
+            {
+                return;
+            }
+        }
     }
 }
 
@@ -332,6 +408,16 @@ void parser::parse_declaration() // Grammar check for declarations, three branch
             scan->get_token();
         }
         lille_type type = parse_type();
+        // SCHEME 2: broken declaration.
+        if (type.get_type() == lille_type::type_unknown)
+        {
+            while (!scan->have(symbol::semicolon_sym) and !scan->have(symbol::end_of_program))
+            {
+                scan->get_token();
+            }
+            scan->must_be(symbol::semicolon_sym);   // consumes ';' — or flags 5 once at EOF
+            return;                                  // hand control back to the block loop
+        }
         if(scan->have(symbol::becomes_sym))
         {
             scan->must_be(symbol::becomes_sym);
@@ -502,7 +588,7 @@ lille_type parser::parse_expression() // expression grammar
 {
     lille_type l = parse_simp_expression(), r;
 
-    // relop yields a boolean, doesn't matter the operand types
+    // relop yields a boolean,doesn't matter the operand types
     // and comparisons never produce their operand's type
 
     if(relation_op_follows())
@@ -796,11 +882,16 @@ lille_type parser::parse_primary() // Primary syntax in Lille using have and mus
         scan->get_token();
         return lille_type::type_boolean;
     }
-    else 
+    else
     {
-        scan->must_be(symbol::identifier);
-        return lille_type::type_unknown;
-    } 
+        // No operand here. Recover: FIRST hit → parse the operand now (resume
+        // inside the expression). FOLLOW hit → return UNKNOWN unconsumed —
+        // the Stage 3 poison rule then silences every enclosing semantic
+        // check, so a recovered syntax error never triggers semantic storms.
+        if (!test_and_skip(FIRST_expression, FOLLOW_expr, 92))
+            return lille_type(lille_type::type_unknown);
+        return parse_primary();    // resumed — token now starts a legal operand
+    }
 }
 
 
